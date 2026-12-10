@@ -5,6 +5,7 @@ import hashlib
 import os
 from pathlib import Path
 import plistlib
+import re
 import shutil
 import subprocess
 import sys
@@ -15,6 +16,7 @@ HERE = Path(__file__).resolve().parent
 DEFAULT_APP = Path('/Applications/rekordbox 6/rekordbox.app')
 DESTINATION = Path.home() / 'Applications' / 'rekordbox REV1 6.8.5.app'
 STEMS_DESTINATION = Path.home() / 'Applications' / 'rekordbox REV1 Stems 6.8.5.app'
+COMPLETE_DESTINATION = Path.home() / 'Applications' / 'rekordbox REV1 Completo 6.8.5.app'
 ORIGINAL_SHA256 = 'ba9a80ea5fdb01f1981d8b05cc6b35c9b9bd480919aab58184ea3c89b90f50c5'
 PATCHED_SHA256 = '15c0752720562f7658c72ee2f0ef47f50132b9196d3013431be787ef83f012d9'
 MAPPING_SHA256 = 'd2e95ba0a2cd4f29a3a06ef0478d4a587eb7da845504ecbfed4f5e5a35b88fcc'
@@ -78,6 +80,54 @@ def stems_mapping(data):
     return b''.join(output)
 
 
+# Perfil completo: as mesmas trocas de funcao que o launcher do Windows faz no mapeamento.
+# controle (2a coluna) -> (funcao atual, funcao nova, comentario, descricao)
+COMPLETE_REMAPS = {
+    b'4BeatLoop': (b'4BeatLoop', b'AutoLoop', b'Auto Loop On/Off', 'AUTO LOOP com o tamanho do programa'),
+    b'SamplerMode': (b'Sampler', b'Stems', b'STEMS Mode On/Off', 'botao SAMPLER abre o modo STEMS'),
+    b'PAD1_PadMode4': (b'PAD1_Sampler', b'ActivePartDrums', b'ACTIVE PART DRUMS', 'pad 1 do Sampler = DRUMS'),
+    b'PAD2_PadMode4': (b'PAD2_Sampler', b'ActivePartVocal', b'ACTIVE PART VOCAL', 'pad 2 do Sampler = VOCAL'),
+    b'PAD3_PadMode4': (b'PAD3_Sampler', b'ActivePartInst', b'ACTIVE PART INST', 'pad 3 do Sampler = INST'),
+    b'PAD4_PadMode4': (b'PAD4_Sampler', b'ActivePartBass', b'ACTIVE PART BASS', 'pad 4 do Sampler = BASS'),
+}
+
+
+def known_functions(binary):
+    """Funcoes de mapeamento declaradas pelo executavel (csvname = "...")."""
+    return set(re.findall(rb'csvname\s*=\s*"([A-Za-z0-9_+]+)"', binary))
+
+
+def complete_mapping(data, known):
+    """Troca funcoes de controles existentes, somente para o que este rekordbox conhece.
+
+    Retorna (mapeamento, aplicadas, ignoradas). Os codigos MIDI e as demais
+    linhas ficam iguais; uma funcao que o build nao declara e deixada como esta.
+    """
+    current = {old for old, _, _, _ in COMPLETE_REMAPS.values()}
+    if not current <= known:
+        raise ValueError('Nao foi possivel ler a lista de funcoes deste rekordbox; perfil completo nao aplicado.')
+    applied, skipped, seen, output = [], [], set(), []
+    for line in data.splitlines(keepends=True):
+        body = line.rstrip(b'\r\n')
+        fields = body.split(b',')
+        remap = COMPLETE_REMAPS.get(fields[1]) if len(fields) == 15 else None
+        if remap is None or fields[0] != remap[0]:
+            output.append(line)
+            continue
+        old, new, comment, description = remap
+        seen.add(fields[1])
+        if new not in known:
+            skipped.append(f'{description} (funcao {new.decode()} ausente neste rekordbox)')
+            output.append(line)
+            continue
+        fields[0], fields[14] = new, comment
+        output.append(b','.join(fields) + line[len(body):])
+        applied.append(description)
+    if seen != set(COMPLETE_REMAPS):
+        raise ValueError('Controles do perfil completo nao correspondem ao mapeamento esperado.')
+    return b''.join(output), applied, skipped
+
+
 def mapping_data(stems=False):
     path = HERE / MAP_NAME
     data = path.read_bytes()
@@ -117,17 +167,28 @@ def main(argv=None):
                         help='Verificar compatibilidade sem modificar arquivos')
     parser.add_argument('--stems', action='store_true',
                         help='Criar copia separada com pads de stems experimentais')
+    parser.add_argument('--completo', action='store_true',
+                        help='Criar copia separada com as trocas de mapeamento do perfil Windows')
     args = parser.parse_args(argv)
+    if args.stems and args.completo:
+        raise ValueError('Use --stems ou --completo, nao os dois.')
     if sys.platform != 'darwin':
         raise RuntimeError('Execute este instalador em um Mac com macOS.')
     if subprocess.run(['/usr/bin/pgrep', '-x', 'rekordbox'], capture_output=True).returncode == 0:
         raise RuntimeError('Feche o rekordbox antes de instalar ou verificar.')
     app = args.app.expanduser().resolve(strict=True)
     executable = inspect_app(app)
-    patched = patch_binary(executable.read_bytes())
+    original = executable.read_bytes()
+    patched = patch_binary(original)
     mapping = mapping_data(stems=args.stems)
-    destination = STEMS_DESTINATION if args.stems else DESTINATION
+    destination = STEMS_DESTINATION if args.stems else COMPLETE_DESTINATION if args.completo else DESTINATION
     print('Build Intel 6.8.5.0002 e mapeamento: verificados.')
+    if args.completo:
+        mapping, applied, skipped = complete_mapping(mapping, known_functions(original))
+        for item in applied:
+            print(f'Perfil completo, aplicado: {item}')
+        for item in skipped:
+            print(f'Perfil completo, NAO aplicado: {item}')
     overrides = existing_user_maps()
     for item in overrides:
         print(f'Mapeamento anterior a preservar: {item}')

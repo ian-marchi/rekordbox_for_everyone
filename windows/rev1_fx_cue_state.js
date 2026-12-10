@@ -9,8 +9,15 @@
     const pendingFx = [null, null];
     const fxGeneration = [0, 0];
     const lever = [false, false];
-    const cues = [false, false];
-    const cuePressed = [false, false];
+    const cues = [false, false, false, false];
+    const cuePressed = [false, false, false, false];
+    // SYNC no estilo Serato: SYNC so liga, SHIFT+SYNC so desliga. O estado vem
+    // do LED que o rekordbox envia; como o LED pode piscar, um apagado recente
+    // ainda conta como ligado.
+    const SYNC_BLINK_MS = 900;
+    const syncLed = [0, 0, 0, 0];
+    const syncLastOn = [-Infinity, -Infinity, -Infinity, -Infinity];
+    const syncHeld = [[null, null], [null, null], [null, null], [null, null]];
     let master = false;
     let masterPressed = false;
 
@@ -57,7 +64,25 @@
       };
     }
 
-    function process(status, control, value) {
+    function syncOn(deck, now) {
+      return syncLed[deck] !== 0 || now - syncLastOn[deck] < SYNC_BLINK_MS;
+    }
+
+    function process(status, control, value, now) {
+      if (now === undefined) now = Date.now();
+      if (status >= 0x90 && status <= 0x93 && (control === 0x58 || control === 0x5c)) {
+        const deck = status - 0x90, shifted = control === 0x5c ? 1 : 0;
+        const idle = {handled: true, input: [], output: []};
+        if (value !== 0) {
+          if (syncHeld[deck][shifted] !== null) return idle;
+          const toggle = syncOn(deck, now) === (shifted === 1);
+          syncHeld[deck][shifted] = toggle;
+          return toggle ? {handled: true, input: [[status, 0x58, value]], output: []} : idle;
+        }
+        const toggle = syncHeld[deck][shifted];
+        syncHeld[deck][shifted] = null;
+        return toggle ? {handled: true, input: [[status, 0x58, 0]], output: []} : idle;
+      }
       if ((status === 0x94 || status === 0x95) && (control === 0x06 || control === 0x07)) {
         const side = status - 0x94, direction = control - 0x06;
         const down = value !== 0;
@@ -100,7 +125,7 @@
         masterPressed = false;
         return {handled: true, input: [[status, control, 0]], output: []};
       }
-      if ((status === 0x90 || status === 0x91) && control === 0x54) {
+      if (status >= 0x90 && status <= 0x93 && control === 0x54) {
         const side = status - 0x90;
         if (value !== 0) {
           if (cuePressed[side]) return {handled: true, input: [], output: []};
@@ -114,9 +139,14 @@
       return {handled: false, input: [], output: []};
     }
 
-    function observeOutput(status, control, value) {
-      if ((status === 0x90 || status === 0x91) && control === 0x54) {
+    function observeOutput(status, control, value, now) {
+      if (status >= 0x90 && status <= 0x93 && control === 0x54) {
         cues[status - 0x90] = value !== 0;
+      }
+      if (status >= 0x90 && status <= 0x93 && control === 0x58) {
+        if (now === undefined) now = Date.now();
+        syncLed[status - 0x90] = value;
+        if (value !== 0) syncLastOn[status - 0x90] = now;
       }
       if (status === 0x96 && control === 0x63) master = value !== 0;
     }

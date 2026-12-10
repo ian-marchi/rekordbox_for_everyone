@@ -37,7 +37,12 @@ def log(message):
         out.write(line + '\n')
     print(line, flush=True)
 
-def main():
+def main(extension=None):
+    """Inicia o rekordbox com o script em memoria.
+
+    `extension`, se fornecida, recebe attached(session) apos a conexao,
+    message(payload) a cada mensagem do script e closing(alive) ao encerrar.
+    """
     if not EXE.is_file():
         raise RuntimeError(f'Executavel nao encontrado: {EXE}')
     digest = hashlib.sha256(EXE.read_bytes()).hexdigest()
@@ -58,7 +63,15 @@ def main():
         session = device.attach(pid)
         session.on('detached', lambda *args: done.set())
         script = session.create_script(SCRIPT)
-        script.on('message', lambda message, data: log(str(message.get('payload', message))))
+        if extension is not None:
+            extension.attached(session)
+
+        def on_message(message, data):
+            payload = message.get('payload', message)
+            log(str(payload))
+            if extension is not None:
+                extension.message(payload)
+        script.on('message', on_message)
         script.load()
         device.resume(pid)
         resumed = True
@@ -66,6 +79,11 @@ def main():
         done.wait()
         log('rekordbox encerrado ou sessao de diagnostico desconectada')
     finally:
+        if extension is not None:
+            try:
+                extension.closing(resumed and not done.is_set())
+            except Exception as exc:
+                log(f'erro ao encerrar extensao: {exc}')
         if pid is not None and not resumed:
             try:
                 device.kill(pid)

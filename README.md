@@ -23,6 +23,16 @@ O instalador recusa executáveis com hash diferente, mesmo que a versão exibida
    cd ~/Downloads/rekordbox_for_everyone-main/macos
    ```
 
+### Teste rápido (um passo)
+
+Baixe a pasta do projeto (GitHub → **Code → Download ZIP**, ou `git pull` numa pasta já clonada), feche o rekordbox e, no Terminal, dentro da pasta `macos`, execute:
+
+```bash
+bash testar-no-mac.command
+```
+
+O script roda o diagnóstico somente de leitura, verifica o perfil completo, pergunta antes de instalar a cópia **`rekordbox REV1 Completo 6.8.5`** e antes de abri-la, e grava tudo em `relatorio-mac.txt` na mesma pasta. Esse relatório mostra caminhos da sua pasta de usuário; envie o texto a quem estiver ajudando, mas ele não entra no Git. As seções seguintes descrevem cada etapa separadamente.
+
 ### Instalar e testar
 
 Feche o rekordbox antes de começar. No Terminal, execute:
@@ -62,6 +72,31 @@ open "$HOME/Applications/rekordbox REV1 Stems 6.8.5.app"
 Isso cria uma segunda cópia, sem substituir a cópia REV1 existente. No modo **Sampler**, os pads 1, 2 e 3 são mapeados para **DRUMS**, **VOCAL** e **INST**; os outros pads do modo Sampler e suas funções com SHIFT são removidos desse perfil. Os outros modos do mapeamento são preservados. O rekordbox 6.8.5 contém os identificadores dessas três funções, mas **o acionamento, os LEDs e a sincronização com os botões da tela ainda não foram verificados na REV1 com macOS**. Teste com uma faixa carregada e relate o resultado; se os LEDs ou as funções não responderem, não os considere validados.
 
 O mapeamento pessoal REV1 é compartilhado entre as cópias do rekordbox. Se ele já existir, o instalador cria um backup `DDJ-REV1.midi.csv.before-rev1-*.backup` e instala o perfil de stems nesse local, portanto a cópia REV1 anterior também poderá usar o novo perfil. Para desfazer essa troca, feche o rekordbox e restaure o backup como `DDJ-REV1.midi.csv` na mesma pasta. O aplicativo REV1 Stems pode ser removido separadamente.
+
+### Cópia experimental com o perfil completo (paridade com o Windows)
+
+O objetivo é o Mac ter as mesmas funções do launcher do Windows. Por enquanto só a parte que depende apenas do mapeamento está portada, e **nenhuma delas foi testada no Mac**:
+
+```bash
+python3 install.py --completo --check
+python3 install.py --completo
+open "$HOME/Applications/rekordbox REV1 Completo 6.8.5.app"
+```
+
+O primeiro comando não altera nada e lista o que seria aplicado. O instalador lê no executável original a lista de funções de mapeamento que o rekordbox 6.8.5 declara e só troca o que ele conhece; o restante aparece como `NAO aplicado`. Ele cria **`~/Applications/rekordbox REV1 Completo 6.8.5.app`** e, como nas outras cópias, substitui o mapeamento pessoal REV1 depois de salvar um backup.
+
+| Função no Windows | Situação no Mac |
+|---|---|
+| AUTO LOOP com o tamanho do programa (`AutoLoop`) | No perfil completo, se o 6.8.5 declarar a função |
+| Botão SAMPLER abre o modo STEMS (`Stems`) | No perfil completo, se o 6.8.5 declarar a função |
+| Pads 1 a 4 do Sampler = DRUMS, VOCAL, INST, BASS | No perfil completo; BASS só se o 6.8.5 declarar `ActivePartBass`. Os pads 5 a 8 e as funções com SHIFT continuam no sampler, como no Windows |
+| SYNC no estilo Serato, segurar SYNC = Master | Pendente: depende de interceptar o MIDI dentro do rekordbox do Mac |
+| FX 1–3 selecionam e a alavanca aplica | Pendente: a lógica existe (`fx_profile.js`), falta o adaptador MIDI do Mac |
+| MASTER CUE e CUE dos quatro decks no fone | Pendente: exige localizar o mixer de fone no executável do Mac |
+| Ganho extra do master | Pendente: exige localizar o volume do master no executável do Mac |
+| Jogs dos decks 3 e 4 | Pendente: o diagnóstico mostrou os processadores ausentes nos decks 3/4; falta localizar como criá-los |
+
+Os itens pendentes usam endereços internos que só valem para o executável do Windows 7.2.14. Para portá-los é preciso analisar o executável Intel do 6.8.5, que não é distribuído neste repositório, e depois testar no Mac com o Frida, que neste Mac só anexou à cópia de diagnóstico com `--debug` e `sudo`.
 
 ### Diagnóstico dos jogs no Mac
 
@@ -106,6 +141,16 @@ O comando verifica a cópia REV1 Stems, cria `rekordbox REV1 Diagnostico 6.8.5.a
 
 Para registrar também os jogs na cópia de diagnóstico, use `sudo env HOME="$HOME" "$PWD/.venv/bin/python" diagnostico_jogs.py --debug`. O diagnóstico MIDI agora observa por padrão 90 segundos e também registra os controles de depth, master, volume de fone e CUE; `--seconds 120` permite mais tempo. O registro limita-se às mensagens MIDI observadas pelo aplicativo e não mede volume de áudio nem comprova que o hardware recebeu ou executou uma ação.
 
+### Teste experimental de inversão dos LEDs de stems
+
+Com a cópia de diagnóstico aberta, a REV1 conectada e Frida instalado como acima, execute na pasta `macos`:
+
+```bash
+sudo env HOME="$HOME" "$PWD/.venv/bin/python" corrigir_led_stems.py
+```
+
+Mantenha o Terminal aberto. O teste altera temporariamente, dentro do processo, as mensagens de saída dos LEDs dos pads 1–3 de stems destinadas à porta `DDJ-REV1`. Teste os três pads em cada lado, com uma faixa carregada; confira áudio e LEDs ao ativar e desativar cada parte. O estado inicial do LED pode não mudar até o próximo envio MIDI. Encerre com Ctrl+C ou fechando o rekordbox. A inversão é experimental e ainda não foi verificada em hardware; não inclui correção de FX, jogs, master ou fone.
+
 ### Remover no macOS
 
 Feche o rekordbox e remova `~/Applications/rekordbox REV1 6.8.5.app`. Caso um mapeamento pessoal anterior tenha sido substituído, restaure o arquivo `DDJ-REV1.midi.csv.before-rev1-*.backup` para `DDJ-REV1.midi.csv` na mesma pasta. O aplicativo original continua disponível.
@@ -128,9 +173,23 @@ O instalador exige o executável original exato, salva `rekordbox.exe.bak_REV1`,
 
 ### Usar
 
-1. Com a REV1 conectada e o rekordbox fechado, execute **`windows\iniciar.cmd`** e mantenha a janela aberta. Não abra pelo ícone normal: o launcher aplica a correção USB e o perfil FX/CUE em memória.
-2. Quando o rekordbox estiver aberto e a REV1 reconhecida, execute **`windows\ativar-jogs-3-4.cmd`**. Aguarde a confirmação e mantenha também essa janela aberta até fechar o rekordbox. Essa etapa aplica a mesma intervenção temporária confirmada no teste físico, mas o fluxo publicado ainda não foi testado integralmente.
-3. Ao reconectar a controladora, feche o rekordbox e ambas as janelas e repita os passos. As alterações em memória não sobrevivem ao encerramento.
+1. Com a REV1 conectada e o rekordbox fechado, execute **`windows\iniciar.cmd`** e mantenha a janela aberta. Não abra pelo ícone normal: o launcher aplica a correção USB, o perfil FX/CUE/SYNC em memória e ajusta o mapeamento pessoal.
+2. Os jogs dos decks 3 e 4 são ativados pelo próprio launcher alguns segundos depois de a REV1 ser reconhecida; a janela mostra `Jogs 3/4: ativos` ou o motivo da falha após quatro tentativas. Se a REV1 for reconectada com o rekordbox aberto, o launcher tenta ativá-los de novo. `windows\ativar-jogs-3-4.cmd` continua disponível para ativar manualmente em um rekordbox já aberto pelo launcher.
+3. As alterações em memória não sobrevivem ao encerramento do rekordbox; abra sempre pelo `iniciar.cmd`.
+
+Ao iniciar, o launcher troca a função de alguns controles no mapeamento pessoal (com backup `DDJ-REV1.before-fx-cue-*.backup`); linhas ausentes ou personalizadas não são alteradas e aparecem como aviso na janela:
+
+* **AUTO LOOP** passa a usar a função `AutoLoop`: liga e desliga o loop com o tamanho mostrado no rekordbox, em vez de sempre criar 4 batidas.
+* **Botão SAMPLER**: passa a abrir o modo de pads **STEMS** do rekordbox (função `Stems`, a mesma do botão STEMS da DDJ-GRV6) em vez do modo Sampler.
+* **Modo Sampler, pads 1 a 4**: ligam e desligam as partes **DRUMS**, **VOCAL**, **INST** e **BASS** da faixa (stems). Os pads 5 a 8 e as funções com SHIFT continuam no sampler.
+* **SYNC no estilo Serato**: SYNC apenas liga o sync e SHIFT+SYNC apenas desliga. O launcher decide pelo LED de SYNC que o rekordbox envia à controladora; se esse LED não for observado, SYNC volta a alternar. Segurar SYNC define o deck como Master e não troca mais o Tempo Range, que deixa de ter botão na REV1.
+* **CUE de fone dos decks 3 e 4** agora também atualiza a mistura do fone quando MASTER CUE está ligado.
+
+* **Ganho extra do master**: o launcher soma **+12 dB** ao ganho do master dentro do motor do rekordbox. Com a REV1, o log mostrou a curva de volume por software desligada (`curva do knob ativa=0`), isto é, o motor aplicava 0 dB fixos e passa a aplicar +12 dB; o knob MASTER LEVEL continua atuando como antes. Para outro valor, defina a variável de ambiente `REV1_MASTER_BOOST_DB` antes de abrir o `iniciar.cmd` (de `0`, que desliga, até `12`, que é o padrão e o limite). Mais ganho também significa chegar antes ao limite: acompanhe o medidor do master no rekordbox e reduza se houver distorção. A janela mostra `Master: ganho extra de +12 dB aplicado` ou o motivo da recusa. O ganho permanece até o rekordbox ser fechado, mesmo que a janela do launcher seja encerrada antes.
+
+Em 10/12/2026 o proprietário testou na REV1 e relatou que **AUTO LOOP, os jogs 3/4 ativados pelo launcher e o fone** funcionaram. Depois, com o botão SAMPLER no modo STEMS e o ganho em +12 dB, relatou que funcionou, mas os stems mostraram a mensagem de falta de memória descrita abaixo. O SYNC no estilo Serato não teve resultado relatado; no log as decisões saíram como planejado.
+
+**Stems e memória.** A mensagem `The STEMS function is unavailable since there is not enough free space in the memory` vem de uma checagem do próprio rekordbox 7.2.14, não do launcher: ele só separa a faixa se a memória RAM disponível for maior que a soma de 10% da RAM instalada (20% em máquinas com menos de 10 GB), 140 MB e o espaço da própria faixa. Num computador de 16 GB isso dá cerca de 2 GB livres; feche navegador e outros programas pesados antes de usar os stems. A janela do launcher registra cada decisão de SYNC, o nível do master e do fone dentro do motor e avisa se os knobs MASTER LEVEL e HEADPHONES LEVEL enviam MIDI, para ajudar na conferência.
 
 O perfil FX/CUE permite selecionar um efeito com um toque ou vários com botões simultâneos; a alavanca aplica os efeitos selecionados. SHIFT + FX 2/3 ajusta o beat dos três slots do lado correspondente. A lógica de mixer de fone foi observada em memória, mas a escuta final e todas as combinações de efeitos ainda requerem confirmação física. Mapeamentos pessoais são preservados em backup antes das entradas adicionais necessárias serem acrescentadas.
 
@@ -149,4 +208,4 @@ SHA-256 do executável original aceito:
 
 ## Testes de desenvolvimento
 
-Na pasta `macos`, execute `python3 -m unittest -v test_install.py`. Na pasta `windows`, com Frida instalado, execute `py -3 -m unittest -v test_rev1_fx_cue_launcher.py`; com Node.js, execute `node test_rev1_fx_cue_state.js`, `node test_rev1_headphone_hook.js` e `node test_jog34_live_trial.js jog34_live_trial.js`. Esses testes não substituem os testes com o aplicativo e o hardware reais.
+Na pasta `macos`, execute `python3 -m unittest -v test_install.py`. Na pasta `windows`, com Frida instalado, execute `py -3 -m unittest -v test_rev1_fx_cue_launcher.py test_activate_jogs.py`; com Node.js, execute `node test_rev1_fx_cue_state.js`, `node test_rev1_headphone_hook.js`, `node test_rev1_master_boost.js` e `node test_jog34_live_trial.js jog34_live_trial.js`. Esses testes não substituem os testes com o aplicativo e o hardware reais.

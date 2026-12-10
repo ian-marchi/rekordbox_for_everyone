@@ -9,3 +9,4 @@ frida_runtime/
 *.pkg
 *.dmg
 *.app/
+relatorio-mac.txt

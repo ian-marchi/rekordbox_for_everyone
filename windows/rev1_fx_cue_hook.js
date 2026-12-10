@@ -11,6 +11,7 @@
   const pendingInput = new Map(), pendingOutput = new Map();
   let inputHandle = null, outputHandle = null, injecting = false;
   let headphoneObject = null, mixerFinder = null, mixTimer = null;
+  const knobNames = {0x08: 'MASTER LEVEL', 0x0d: 'HEADPHONES LEVEL'}, knobsSeen = new Set();
   const headphoneVtable = base.add(0x54b5f48);
 
   function refreshHeadphoneMix() {
@@ -27,7 +28,10 @@
       const cueMask = maskPointer.readU32();
       const wanted = machine.engineMixValue(master, cueMask);
       headphoneObject.add(0x40).writeFloat(wanted);
-      send('FX/CUE: mixer fone master=' + Number(master) + ' canais=' + cueMask + ' posicao=' + wanted);
+      // +0x3c e o nivel do fone no motor (0..255; 255 = 0 dB, 127 = cerca de -16 dB).
+      const level = Math.round(headphoneObject.add(0x3c).readFloat());
+      send('FX/CUE: mixer fone master=' + Number(master) + ' canais=' + cueMask + ' posicao=' + wanted +
+           ' nivel=' + level);
     } catch (e) {
       headphoneObject = null;
       send('FX/CUE: mixer de fone indisponivel: ' + e);
@@ -129,7 +133,7 @@
       const status = value & 0xff, control = (value >>> 8) & 0x7f, level = (value >>> 16) & 0x7f;
       machine.observeOutput(status, control, level);
       if ((status === 0x96 && control === 0x63) ||
-          ((status === 0x90 || status === 0x91) && control === 0x54)) scheduleHeadphoneMix();
+          (status >= 0x90 && status <= 0x93 && control === 0x54)) scheduleHeadphoneMix();
       const armed = machine.armedLed(status, control);
       if (armed !== null) this.context.rdx = ptr((value & 0xff00ffff) | (armed << 16));
     }
@@ -138,8 +142,17 @@
     onEnter(args) {
       if (injecting || !inputHandle || !args[0].equals(inputHandle) || args[1].toUInt32() !== 0x3c3) return;
       const data = args[3].toUInt32();
-      const result = machine.process(data & 0xff, (data >>> 8) & 0x7f, (data >>> 16) & 0x7f);
+      const status = data & 0xff, control = (data >>> 8) & 0x7f, value = (data >>> 16) & 0x7f;
+      if (status === 0xb6 && knobNames[control] && !knobsSeen.has(control)) {
+        knobsSeen.add(control);
+        send('FX/CUE: o knob ' + knobNames[control] + ' envia MIDI ao rekordbox');
+      }
+      const result = machine.process(status, control, value);
       if (!result.handled) return;
+      if (status >= 0x90 && status <= 0x93 && (control === 0x58 || control === 0x5c) && value !== 0) {
+        send('FX/CUE: ' + (control === 0x5c ? 'SHIFT+SYNC' : 'SYNC') + ' deck ' + (status - 0x8f) +
+             (result.input.length ? ' -> alterna sync' : ' -> sem mudanca'));
+      }
       const handle = ptr(args[0].toString()), instance = ptr(args[2].toString());
       const timestamp = ptr(args[4].toString());
       // Keep the original callback's lifetime/cleanup path but suppress this event.

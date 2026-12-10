@@ -99,4 +99,47 @@ assert.deepEqual(state.process(0x96, 0x63, 0x7f).input,
   [[0x96, 0x63, 0x7f], [0xb6, 0x0c, 64], [0xb6, 0x2c, 0]]);
 state.observeOutput(0x94, 0x72, 0x7f);
 assert.equal(state.armedLed(0x94, 0x72), 0);
+
+// CUE de fone nos decks 3 e 4 segue a mesma regra dos decks 1 e 2.
+state = createRev1FxCueState();
+state.process(0x96, 0x63, 0x7f);
+assert.deepEqual(state.process(0x92, 0x54, 0x7f).input,
+  [[0x92, 0x54, 0x7f], [0xb6, 0x0c, 64], [0xb6, 0x2c, 0]]);
+assert.equal(state.process(0x92, 0x54, 0).handled, false);
+state = createRev1FxCueState();
+state.observeOutput(0x93, 0x54, 0x7f);
+assert.deepEqual(state.process(0x96, 0x63, 0x7f).input.slice(1), [[0xb6, 0x0c, 64], [0xb6, 0x2c, 0]]);
+
+// SYNC no estilo Serato: SYNC so liga, SHIFT+SYNC so desliga, nos quatro decks.
+const quiet = {handled: true, input: [], output: []};
+for (const status of [0x90, 0x91, 0x92, 0x93]) {
+  state = createRev1FxCueState();
+  // Desligado: SHIFT+SYNC nao faz nada; SYNC passa como um toque de SYNC.
+  assert.deepEqual(state.process(status, 0x5c, 0x7f, 1000), quiet);
+  assert.deepEqual(state.process(status, 0x5c, 0, 1010), quiet);
+  assert.deepEqual(state.process(status, 0x58, 0x7f, 2000).input, [[status, 0x58, 0x7f]]);
+  assert.deepEqual(state.process(status, 0x58, 0x7f, 2001), quiet);
+  assert.deepEqual(state.process(status, 0x58, 0, 2100).input, [[status, 0x58, 0]]);
+  state.observeOutput(status, 0x58, 0x7f, 2110);
+  // Ligado: SYNC nao desliga; SHIFT+SYNC vira um toque de SYNC.
+  assert.deepEqual(state.process(status, 0x58, 0x7f, 5000), quiet);
+  assert.deepEqual(state.process(status, 0x58, 0, 5100), quiet);
+  assert.deepEqual(state.process(status, 0x5c, 0x7f, 6000).input, [[status, 0x58, 0x7f]]);
+  assert.deepEqual(state.process(status, 0x5c, 0, 6100).input, [[status, 0x58, 0]]);
+  // LED piscando (aceso e apagado ha pouco) ainda conta como sync ligado.
+  state.observeOutput(status, 0x58, 0, 6200);
+  state.observeOutput(status, 0x58, 0x7f, 6800);
+  state.observeOutput(status, 0x58, 0, 7000);
+  assert.deepEqual(state.process(status, 0x58, 0x7f, 7300), quiet);
+  state.process(status, 0x58, 0, 7310);
+  // Apagado ha mais tempo: sync desligado.
+  assert.deepEqual(state.process(status, 0x58, 0x7f, 9000).input, [[status, 0x58, 0x7f]]);
+  state.process(status, 0x58, 0, 9100);
+}
+// O LED de um deck nao altera a decisao em outro, e outros canais nao sao tratados.
+state = createRev1FxCueState();
+state.observeOutput(0x90, 0x58, 0x7f, 100);
+assert.deepEqual(state.process(0x91, 0x58, 0x7f, 5000).input, [[0x91, 0x58, 0x7f]]);
+assert.equal(state.process(0x94, 0x58, 0x7f, 5000).handled, false);
+assert.equal(state.process(0x90, 0x60, 0x7f, 5000).handled, false);
 console.log('FX e CUE: testes da maquina de estados passaram.');
