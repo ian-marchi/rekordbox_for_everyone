@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Cria uma copia REV1 separada para diagnostico com get-task-allow."""
+"""Cria uma copia REV1 separada para diagnostico e FX, com get-task-allow."""
 import os
 from pathlib import Path
 import plistlib
@@ -29,12 +29,23 @@ def read_entitlements(app):
     return plistlib.loads(result.stdout)
 
 
+def source_app(candidates=None):
+    """Copia REV1 instalada que serve de origem; a do perfil completo tem preferencia."""
+    if candidates is None:
+        candidates = (install.COMPLETE_DESTINATION, install.STEMS_DESTINATION, install.DESTINATION)
+    for candidate in candidates:
+        if candidate.is_dir():
+            return candidate
+    raise FileNotFoundError('Nenhuma copia REV1 instalada; rode o instalador antes.')
+
+
 def main():
     if sys.platform != 'darwin':
         raise RuntimeError('Execute no macOS.')
     if subprocess.run(['/usr/bin/pgrep', '-x', 'rekordbox'], capture_output=True).returncode == 0:
         raise RuntimeError('Feche o rekordbox antes de preparar a copia de diagnostico.')
-    source = install.STEMS_DESTINATION.resolve(strict=True)
+    source = source_app().resolve(strict=True)
+    print('Origem da copia de diagnostico:', source)
     executable = install.inspect_app(source)
     diagnostico_jogs.check_executable(executable)
     subprocess.run(['/usr/bin/codesign', '--verify', '--deep', '--strict', str(source)], check=True)

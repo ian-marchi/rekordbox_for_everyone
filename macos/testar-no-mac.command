@@ -3,6 +3,7 @@
 # "rekordbox REV1 Completo 6.8.5". Nada e alterado sem uma confirmacao.
 # Uso: no Terminal, dentro da pasta macos:  bash testar-no-mac.command
 cd "$(dirname "$0")" || exit 1
+source ./comum.sh
 REPORT="$PWD/relatorio-mac.txt"
 APP="$HOME/Applications/rekordbox REV1 Completo 6.8.5.app"
 exec > >(tee "$REPORT") 2>&1
@@ -13,12 +14,6 @@ finish() {
   echo "Envie o texto desse arquivo junto com o que aconteceu no teste."
   sleep 1
   exit "$1"
-}
-confirm() {
-  printf '%s [s/N] ' "$1"
-  read -r answer
-  echo "resposta: $answer"
-  [ "$answer" = "s" ] || [ "$answer" = "S" ]
 }
 
 echo "=== Teste REV1 no Mac: $(date '+%Y-%m-%d %H:%M:%S')"
@@ -60,14 +55,26 @@ fi
 echo
 echo "=== 4. Abrir"
 if confirm "Conecte a REV1. Abrir a copia Completo agora?"; then
+  if ! preparar_abertura; then
+    finish 1
+  fi
   open "$APP"
   echo "codigo de saida do open: $?"
   echo
+  echo "Espere o rekordbox terminar de abrir ou mostrar uma mensagem de erro."
+  printf 'Depois pressione Enter aqui para registrar o que ficou aberto... '
+  read -r _
+  echo
+  echo "Processos do rekordbox neste momento:"
+  processos_rekordbox || echo "nenhum"
+  echo
   echo "Teste na controladora e anote o que funciona e o que nao funciona:"
+  echo "  - o rekordbox abriu sem mensagem de erro (se houve, copie o texto)"
   echo "  - a REV1 e reconhecida e ha audio"
   echo "  - AUTO LOOP liga/desliga com o tamanho mostrado no rekordbox"
   echo "  - o botao SAMPLER abre o modo STEMS na tela"
   echo "  - pads 1 a 4 nesse modo: DRUMS, VOCAL, INST, BASS (e os LEDs)"
-  echo "  - PLAY, CUE, jogs dos decks 1 e 2, FX, fone"
+  echo "  - PLAY, CUE, jogs dos decks 1 e 2, fone"
+  echo "Os FX no estilo Serato sao ligados a parte: bash fx-no-mac.command"
 fi
 finish 0

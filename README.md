@@ -9,7 +9,7 @@ Projeto experimental que adapta uma instalação própria do rekordbox para reco
 | macOS Intel | rekordbox **6.8.5.0002** | Alvo: MacBook Pro 2011 com Ventura 13.7.8. Alterações verificadas no executável original; **a cópia e a controladora ainda precisam ser testadas no Mac**. |
 | Windows x64 | rekordbox **7.2.14**, build identificado pelo SHA-256 abaixo | Reconhecimento e jogs 1–4 testados com uma REV1. A ativação dos jogs 3/4 foi confirmada em memória; o procedimento de instalação e inicialização publicado requer teste de ponta a ponta em uma instalação limpa. |
 
-O instalador recusa executáveis com hash diferente, mesmo que a versão exibida seja a mesma. O **mesmo CSV de mapeamento dos quatro decks** usado no Windows já está incluído no Mac. **A correção dos processadores de jog 3/4, os efeitos especiais e o mixer de fone do Windows ainda não foram portados para o Mac.** As entradas do CSV, por si só, não comprovam que os jogs 3/4 funcionem nele.
+O instalador recusa executáveis com hash diferente, mesmo que a versão exibida seja a mesma. O **mesmo CSV de mapeamento dos quatro decks** usado no Windows já está incluído no Mac. **A correção dos processadores de jog 3/4 e o mixer de fone do Windows ainda não foram portados para o Mac; os FX no estilo Serato foram portados, mas ainda não testados nele.** As entradas do CSV, por si só, não comprovam que os jogs 3/4 funcionem nele.
 
 ## macOS — prioridade para o MacBook Pro 2011
 
@@ -32,6 +32,40 @@ bash testar-no-mac.command
 ```
 
 O script roda o diagnóstico somente de leitura, verifica o perfil completo, pergunta antes de instalar a cópia **`rekordbox REV1 Completo 6.8.5`** e antes de abri-la, e grava tudo em `relatorio-mac.txt` na mesma pasta. Esse relatório mostra caminhos da sua pasta de usuário; envie o texto a quem estiver ajudando, mas ele não entra no Git. As seções seguintes descrevem cada etapa separadamente.
+
+### Se aparecer "Communication with rekordboxAgent failed"
+
+Em 14/12/2026 o proprietário relatou que o rekordbox do Mac não abriu e mostrou essa mensagem (FAQ Q600139 da Pioneer). A causa neste Mac **ainda não foi confirmada**. O que se sabe e o que é hipótese:
+
+* O `rekordboxAgent` é um programa auxiliar que vem dentro de cada `rekordbox.app` e continua aberto depois que o rekordbox fecha. **Hipótese principal:** um agente deixado aberto por outra cópia (o rekordbox original ou outra cópia REV1) impede a cópia aberta depois de falar com o agente dela. Por isso `testar-no-mac.command` e `fx-no-mac.command` agora mostram qualquer `rekordboxAgent` que tenha sobrado e perguntam se devem encerrá-lo antes de abrir a cópia.
+* A FAQ da Pioneer atribui o erro a antivírus, firewall ou VPN que bloqueiam a comunicação local entre o rekordbox e o agente; se houver algum desses no Mac, desative-o temporariamente para testar.
+* Outra hipótese é a assinatura local do agente dentro da cópia. O diagnóstico passa a mostrar, para cada cópia, onde está o agente embutido, se a assinatura dele é válida e quais processos do rekordbox estão abertos.
+
+Rode de novo `bash testar-no-mac.command`, aceite encerrar o agente que sobrou e envie o `relatorio-mac.txt`, dizendo **qual cópia** mostrou o erro e se o rekordbox original também mostra.
+
+### FX no estilo Serato (botões selecionam, a alavanca aplica)
+
+Como na REV1 com o Serato:
+
+* tocar em FX 1, 2 ou 3 só **seleciona** o efeito e acende o LED do botão; nada é aplicado ao som;
+* a **alavanca** liga os efeitos selecionados enquanto estiver puxada (ou travada em LOCK) e os desliga ao voltar;
+* apertar dois ou três botões **ao mesmo tempo** seleciona exatamente esses;
+* com um efeito selecionado, tocar em outro troca a seleção; tocar de novo no único selecionado deixa todos desligados.
+
+Isso não cabe no mapeamento: é feito por um adaptador que fica ligado ao rekordbox pelo Frida enquanto um Terminal estiver aberto. Na pasta `macos`:
+
+```bash
+bash fx-no-mac.command
+```
+
+O script pergunta antes de cada etapa: baixar o Frida 16.5.9 para a pasta `.venv`, criar a cópia **`rekordbox REV1 Diagnostico 6.8.5`** (a única em que o Frida conseguiu conectar neste Mac; ela é feita a partir da cópia REV1 já instalada), abrir essa cópia e, por fim, ligar o adaptador com `sudo`. A senha do Mac é digitada somente no Terminal. Deixe os efeitos **desligados na tela** antes do primeiro uso e mantenha o Terminal aberto; `Ctrl+C` encerra e os botões voltam a ligar o efeito direto. Acrescente `--led-stems` para aplicar junto a inversão experimental dos LEDs dos pads de stems.
+
+**Ainda não testado no Mac.** A lógica foi testada só com um rekordbox simulado. Pontos a observar e relatar, com as linhas `FX ...` que aparecem no Terminal:
+
+* O rekordbox liga e desliga cada efeito com o mesmo comando ("alternar"), e o adaptador acompanha o estado por conta própria. Se um efeito já estiver ligado na tela quando o adaptador começar, ou for ligado com o mouse, a alavanca fica invertida para ele; clique no ON desse efeito na tela uma vez para acertar.
+* O LED da seleção é enviado direto à REV1 pelo CoreMIDI do macOS. Se o Terminal mostrar `FX: LED de selecao nao enviado`, os efeitos funcionam, mas o LED só acende quando o rekordbox envia algo.
+* FX 1, 2 e 3 são os três efeitos de cada unidade de FX do rekordbox; a unidade precisa estar no modo com três efeitos para os botões 2 e 3 terem o que ligar.
+* Diferente do Windows, SHIFT + FX 2/3 continua ajustando o beat só do primeiro efeito.
 
 ### Instalar e testar
 
@@ -91,12 +125,12 @@ O primeiro comando não altera nada e lista o que seria aplicado. O instalador l
 | Botão SAMPLER abre o modo STEMS (`Stems`) | No perfil completo, se o 6.8.5 declarar a função |
 | Pads 1 a 4 do Sampler = DRUMS, VOCAL, INST, BASS | No perfil completo; BASS só se o 6.8.5 declarar `ActivePartBass`. Os pads 5 a 8 e as funções com SHIFT continuam no sampler, como no Windows |
 | SYNC no estilo Serato, segurar SYNC = Master | Pendente: depende de interceptar o MIDI dentro do rekordbox do Mac |
-| FX 1–3 selecionam e a alavanca aplica | Pendente: a lógica existe (`fx_profile.js`), falta o adaptador MIDI do Mac |
+| FX 1–3 selecionam e a alavanca aplica | `bash fx-no-mac.command` (adaptador pelo Frida na cópia de diagnóstico); **não testado no Mac** |
 | MASTER CUE e CUE dos quatro decks no fone | Pendente: exige localizar o mixer de fone no executável do Mac |
 | Ganho extra do master | Pendente: exige localizar o volume do master no executável do Mac |
 | Jogs dos decks 3 e 4 | Pendente: o diagnóstico mostrou os processadores ausentes nos decks 3/4; falta localizar como criá-los |
 
-Os itens pendentes usam endereços internos que só valem para o executável do Windows 7.2.14. Para portá-los é preciso analisar o executável Intel do 6.8.5, que não é distribuído neste repositório, e depois testar no Mac com o Frida, que neste Mac só anexou à cópia de diagnóstico com `--debug` e `sudo`.
+O adaptador de FX usa só os dois pontos de MIDI do 6.8.5 já observados neste Mac (entrada `0x150dd60`, saída `0x1bdecc0`). Os itens pendentes usam endereços internos que só valem para o executável do Windows 7.2.14. Para portá-los é preciso analisar o executável Intel do 6.8.5, que não é distribuído neste repositório, e depois testar no Mac com o Frida, que neste Mac só anexou à cópia de diagnóstico com `--debug` e `sudo`.
 
 ### Diagnóstico dos jogs no Mac
 
@@ -124,7 +158,7 @@ python3 -m venv .venv
 
 Durante os 90 segundos de observação, selecione primeiro Sampler e pressione cada um dos três pads de stems duas vezes; depois teste os três botões FX, a alavanca e o controle de depth de cada lado, e os controles de master e fone. Envie a saída do Terminal e informe o que aconteceu em cada teste. O diagnóstico observa temporariamente mensagens MIDI limitadas a esses controles e inclui nomes das portas MIDI; não muda o perfil. As correções ainda dependem do resultado e de testes no Mac.
 
-`macos/fx_profile.js` contém a lógica de seleção de FX compartilhada com o Windows e uma proposta de inversão para os LEDs dos três pads. É código de preparação testado isoladamente; **ainda não está conectado ao MIDI do Mac nem modifica o funcionamento do aplicativo**.
+`macos/fx_profile.js` contém a lógica de FX do Mac, que reutiliza a máquina de seleção do Windows (`windows/rev1_fx_cue_state.js`); `macos/fx_serato_hook.js` é o adaptador que a liga ao MIDI do rekordbox 6.8.5 e `macos/fx_serato.py` o carrega. Veja "FX no estilo Serato" acima.
 
 No Python 3.7, a versão `17.25.2` do Frida apresentou erro ao importar `Literal`. O comando acima troca o Frida dentro da `.venv` pela versão `16.5.9`, que fornece compatibilidade com Python 3.7; não é necessário recriar a `.venv`. Se a instalação ou o diagnóstico falhar, envie a mensagem completa.
 
@@ -137,7 +171,7 @@ open "$HOME/Applications/rekordbox REV1 Diagnostico 6.8.5.app"
 sudo env HOME="$HOME" "$PWD/.venv/bin/python" diagnostico_fx_led.py --debug
 ```
 
-O comando verifica a cópia REV1 Stems, cria `rekordbox REV1 Diagnostico 6.8.5.app` separadamente, assina e verifica a nova cópia. Ela utiliza as mesmas configurações e biblioteca do rekordbox e pode ser apagada quando não for mais necessária. `get-task-allow` pode permitir a conexão, mas a autorização depende também das proteções do macOS; se falhar, compartilhe a mensagem. Não é necessário alterar o SIP para executar esses comandos.
+O comando usa como origem a cópia REV1 instalada (a do perfil completo, se existir; senão a Stems; senão a básica), verifica essa cópia, cria `rekordbox REV1 Diagnostico 6.8.5.app` separadamente, assina e verifica a nova cópia. Ela utiliza as mesmas configurações e biblioteca do rekordbox e pode ser apagada quando não for mais necessária. `get-task-allow` pode permitir a conexão, mas a autorização depende também das proteções do macOS; se falhar, compartilhe a mensagem. Não é necessário alterar o SIP para executar esses comandos.
 
 Para registrar também os jogs na cópia de diagnóstico, use `sudo env HOME="$HOME" "$PWD/.venv/bin/python" diagnostico_jogs.py --debug`. O diagnóstico MIDI agora observa por padrão 90 segundos e também registra os controles de depth, master, volume de fone e CUE; `--seconds 120` permite mais tempo. O registro limita-se às mensagens MIDI observadas pelo aplicativo e não mede volume de áudio nem comprova que o hardware recebeu ou executou uma ação.
 
@@ -208,4 +242,4 @@ SHA-256 do executável original aceito:
 
 ## Testes de desenvolvimento
 
-Na pasta `macos`, execute `python3 -m unittest -v test_install.py`. Na pasta `windows`, com Frida instalado, execute `py -3 -m unittest -v test_rev1_fx_cue_launcher.py test_activate_jogs.py`; com Node.js, execute `node test_rev1_fx_cue_state.js`, `node test_rev1_headphone_hook.js`, `node test_rev1_master_boost.js` e `node test_jog34_live_trial.js jog34_live_trial.js`. Esses testes não substituem os testes com o aplicativo e o hardware reais.
+Na pasta `macos`, execute `python3 -m unittest -v test_install.py test_diagnostico_jogs.py test_preparar_diagnostico.py test_fx_serato.py`; com Node.js, `node test_fx_profile.js`, `node test_fx_serato_hook.js` e `node test_stems_led.js`. Na pasta `windows`, com Frida instalado, execute `py -3 -m unittest -v test_rev1_fx_cue_launcher.py test_activate_jogs.py`; com Node.js, execute `node test_rev1_fx_cue_state.js`, `node test_rev1_headphone_hook.js`, `node test_rev1_master_boost.js` e `node test_jog34_live_trial.js jog34_live_trial.js`. Esses testes não substituem os testes com o aplicativo e o hardware reais.
