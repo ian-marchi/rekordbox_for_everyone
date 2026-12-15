@@ -75,6 +75,7 @@ if confirm "Conecte a REV1. Abrir a copia Completo agora?"; then
   echo "  - o botao SAMPLER abre o modo STEMS na tela"
   echo "  - pads 1 a 4 nesse modo: DRUMS, VOCAL, INST, BASS (e os LEDs)"
   echo "  - PLAY, CUE, jogs dos decks 1 e 2, fone"
-  echo "Os FX no estilo Serato sao ligados a parte: bash fx-no-mac.command"
+  echo "FX no estilo Serato, MASTER CUE, jogs 3/4 e SYNC ficam na copia integrada,"
+  echo "que nao precisa de comandos: duplo clique em instalar-no-mac.command"
 fi
 finish 0

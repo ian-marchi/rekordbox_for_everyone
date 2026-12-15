@@ -41,6 +41,44 @@ def describe_agent(app):
     print('  Marca de quarentena do macOS:', 'sim' if quarantine and quarantine.returncode == 0 else 'nao')
 
 
+def describe_integrated(app, binary):
+    """Agente REV1 embutido: carga no executavel, arquivos e modo da assinatura."""
+    import macho
+    try:
+        loaded = install.GADGET_LOAD_PATH in macho.dylib_names(binary)
+    except ValueError as exc:
+        loaded = False
+        print('  Executavel ilegivel:', exc)
+    print('  Executavel carrega o agente:', 'sim' if loaded else 'nao')
+    folder = app.joinpath(*install.GADGET_FOLDER)
+    for name in ('FridaGadget.dylib', 'FridaGadget.config', 'rev1-agent.js'):
+        item = folder / name
+        print(f'  {name}:', f'{item.stat().st_size} bytes' if item.is_file() else 'AUSENTE')
+    gadget = folder / 'FridaGadget.dylib'
+    if gadget.is_file():
+        signed = command(['/usr/bin/codesign', '--verify', '--strict', str(gadget)])
+        print('  Assinatura do Frida Gadget valida:', 'sim' if signed and signed.returncode == 0 else 'nao')
+    script = folder / 'rev1-agent.js'
+    if script.is_file():
+        first = script.read_text(encoding='utf-8', errors='replace').split('\n', 1)[0]
+        print('  Configuracao do agente:', first[:200])
+    details = command(['/usr/bin/codesign', '-d', '--verbose=4', str(app)])
+    flags = [line.strip() for line in (details.stderr if details else '').splitlines() if 'flags=' in line]
+    print('  Modo da assinatura:', flags[0] if flags else 'indisponivel')
+
+
+def agent_log(path=None, limit=120):
+    """Ultimas linhas do registro que o agente grava a cada abertura da copia integrada."""
+    path = install.AGENT_LOG if path is None else path
+    if not path.is_file():
+        print('Registro do agente REV1: nao existe (a copia integrada ainda nao abriu com o agente)')
+        return
+    lines = path.read_text(encoding='utf-8', errors='replace').splitlines()
+    print(f'Registro do agente REV1 ({path}): {len(lines)} linhas; ultimas {min(limit, len(lines))}:')
+    for line in lines[-limit:]:
+        print('  ' + line)
+
+
 def main():
     if sys.platform != 'darwin':
         raise RuntimeError('Execute no Mac.')
@@ -51,6 +89,7 @@ def main():
     for label, app in [('Original', install.DEFAULT_APP), ('Copia REV1', install.DESTINATION),
                        ('Copia Stems', install.STEMS_DESTINATION),
                        ('Copia Completo', install.COMPLETE_DESTINATION),
+                       ('Copia Integrado', install.INTEGRATED_DESTINATION),
                        ('Copia Diagnostico', preparar_diagnostico.DESTINATION)]:
         print(f'{label}:', 'encontrado' if app.is_dir() else 'nao encontrado')
         if not app.is_dir():
@@ -74,6 +113,8 @@ def main():
                 print('  Alteracoes esperadas:', 'sim' if name_ok and pid_ok else 'nao')
                 signed = command(['/usr/bin/codesign', '--verify', '--deep', '--strict', str(app)])
                 print('  Assinatura local valida:', 'sim' if signed and signed.returncode == 0 else 'nao')
+                if label == 'Copia Integrado':
+                    describe_integrated(app, binary)
             describe_agent(app)
         except (OSError, ValueError) as exc:
             print('  Erro ao inspecionar:', exc)
@@ -85,6 +126,7 @@ def main():
     print('Processos do rekordbox abertos agora:', len(running))
     for pid, path in running:
         print(f'  {pid} {path}')
+    agent_log()
 
 
 if __name__ == '__main__':

@@ -10,3 +10,8 @@ frida_runtime/
 *.dmg
 *.app/
 relatorio-mac.txt
+registro-rev1.txt
+.cache/
+*.xz
+*.dylib
+*.parcial
