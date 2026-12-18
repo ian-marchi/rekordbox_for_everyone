@@ -78,6 +78,33 @@ function world(options) {
   at(0x2649e58).writeFloat(5.42704e-05);
   at(0x220db64).writeFloat(1.0);
 
+  // Importacoes de exit e abort do rekordbox (trecho ff25 + ponteiro em __la_symbol_ptr).
+  at(0x2209fc8).put(Buffer.from('ff25f28adc01', 'hex'));
+  at(0x2209d94).put(Buffer.from(options.otherExitStub ? 'ff25000000aa' : 'ff25368adc01', 'hex'));
+  at(0x3fd2ac0).writePointer(at(0x220c508));
+  at(0x3fd27d0).writePointer(at(0x220c2b0));
+
+  // Tabela de processos simulada: pid -> caminho do executavel.
+  const OWN_PID = 4242, OWN_PATH = '/Users/teste/Applications/rekordbox REV1 Integrado 6.8.5.app/Contents/MacOS/rekordbox';
+  const processes = new Map([[1, '/sbin/launchd'], [OWN_PID, OWN_PATH], [500, '/Applications/Outro.app/Contents/MacOS/Outro']]);
+  const state = {pid: OWN_PID, protect: true}, killed = [], protections = [];
+  native(exportOf('getpid'), () => state.pid);
+  native(exportOf('exit'), () => { throw new Error('exit nao deve ser chamado pelo agente'); });
+  native(exportOf('abort'), () => { throw new Error('abort nao deve ser chamado pelo agente'); });
+  native(exportOf('proc_listallpids'), (buffer, size) => {
+    const list = Array.from(processes.keys());
+    assert.ok(size >= list.length * 4);
+    list.forEach((pid, i) => buffer.add(i * 4).writeS32(pid));
+    return list.length;
+  });
+  native(exportOf('proc_pidpath'), (pid, buffer, size) => {
+    const path = processes.get(pid);
+    if (!path) return 0;
+    buffer.put(Buffer.from(path + '\0', 'utf8'));
+    return Buffer.byteLength(path);
+  });
+  native(exportOf('kill'), (pid, signal) => { assert.equal(signal, 9); killed.push(pid); processes.delete(pid); return 0; });
+
   // libc e rekordbox simulados.
   native(exportOf('getenv'), name => (name.readUtf8String() === 'HOME' ? text('/Users/teste') : NULL));
   native(exportOf('rename'), (from, to) => { calls.push(['rename', from.readUtf8String(), to.readUtf8String()]); return 0; });
@@ -158,6 +185,7 @@ function world(options) {
       },
       allocUtf8String: text,
       patchCode(address, size, apply) { patched.push(Number(address.value - base.value)); apply(address); },
+      protect(address, size, protection) { protections.push([address, size, protection]); return state.protect; },
     },
     File, NULL,
     setTimeout: (fn, delay) => { timeouts.push({fn, delay}); return timeouts.length; },
@@ -165,6 +193,7 @@ function world(options) {
     console: {log: line => calls.push(['console', line])},
   };
   sandbox.globalThis = sandbox;
+  if (options.protect === false) state.protect = false;
   vm.runInNewContext(source, sandbox);
 
   const log = () => files.get('/Users/teste/Library/Logs/rekordbox-rev1.log') || '';
@@ -201,7 +230,8 @@ function world(options) {
     return seen;
   }
   return {Pointer, NULL, alloc, at, base, hooks, calls, patched, timeouts, intervals, queued, ledsSent,
-          map, device, helper, log, receive, drain, emit};
+          map, device, helper, log, receive, drain, emit, processes, state, killed, protections, exportOf,
+          OWN_PID, OWN_PATH};
 }
 
 // Carga: todas as partes prontas, registro em arquivo, registro anterior preservado.
@@ -216,6 +246,61 @@ function world(options) {
                    ['rename', '/Users/teste/Library/Logs/rekordbox-rev1.log', '/Users/teste/Library/Logs/rekordbox-rev1.anterior.log']);
   assert.deepEqual(Array.from(w.hooks.keys()).sort((a, b) => a - b),
                    [0xff09d0, 0xff8820, 0x150e8e0, 0x1a58600, 0x1a58b90, 0x1bdecc0]);
+}
+
+// Processos: exit e abort do rekordbox passam por um trecho que, numa copia criada por
+// fork, encerra direto pelo sistema; no processo principal seguem para a funcao original.
+{
+  const w = world();
+  assert.match(w.log(), /processos: exit e abort protegidos nas copias criadas por fork \(pid principal 4242\)/);
+  assert.equal(w.protections.length, 1);
+  assert.equal(w.protections[0][2], 'r-x');
+  const page = w.protections[0][0];
+  const le64 = pointer => { const b = Buffer.alloc(8); b.writeBigUInt64LE(pointer.value); return b.toString('hex'); };
+  const pid = Buffer.alloc(4); pid.writeInt32LE(4242);
+  const head = real => '5748b8' + le64(w.exportOf('getpid')) + 'ffd05f3d' + pid.toString('hex') + '750c48b8' + le64(real) + 'ffe0';
+  const tail = 'b8010000020f050f0b';
+  assert.equal(page.bytes(42).toString('hex'), head(w.exportOf('exit')) + tail);
+  assert.equal(page.add(64).bytes(47).toString('hex'), head(w.exportOf('abort')) + 'bf86000000' + tail);
+  assert.ok(w.at(0x3fd2ac0).readPointer().equals(page));          // exit
+  assert.ok(w.at(0x3fd27d0).readPointer().equals(page.add(64)));  // abort
+  // o desvio "jne" cai exatamente no inicio do trecho da copia
+  assert.equal(page.add(19).readU8(), 0x75);
+  assert.equal(page.add(21 + page.add(20).readU8()).readU8(), 0xb8);
+  assert.equal(page.add(64 + 21 + page.add(64 + 20).readU8()).readU8(), 0xbf);
+
+  // Vigilancia: anota quando a contagem muda e encerra as copias acima do limite.
+  assert.match(w.log(), /processos: 3 no Mac; copias deste rekordbox alem da principal: 0\n/);
+  const scan = w.intervals[0].fn;
+  assert.equal(w.intervals[0].delay, 5000);
+  w.processes.set(6001, w.OWN_PATH);                               // banco de dados interno: normal
+  w.processes.set(6002, '/Users/teste/Applications/rekordbox REV1 Integrado 6.8.5.app/Contents/MacOS/rekordboxAgent');
+  scan(); scan();
+  assert.equal(w.log().match(/alem da principal: 1 \(pids 6001\)/g).length, 1);
+  assert.deepEqual(w.killed, []);
+  for (let pid = 7000; pid < 7008; pid++) w.processes.set(pid, w.OWN_PATH);
+  scan();
+  assert.deepEqual(w.killed, [6001, 7000, 7001, 7002, 7003, 7004, 7005, 7006, 7007]);
+  assert.match(w.log(), /PROTECAO - 9 copias acumuladas foram encerradas \(total 9\)/);
+  assert.ok(w.processes.has(6002) && w.processes.has(500) && w.processes.has(w.OWN_PID));
+  scan();
+  assert.match(w.log(), /alem da principal: 0\n[^]*alem da principal: 0\n/);
+  // dentro de uma copia criada por fork a vigilancia nao faz nada
+  for (let pid = 8000; pid < 8020; pid++) w.processes.set(pid, w.OWN_PATH);
+  w.state.pid = 9999;
+  scan();
+  assert.equal(w.killed.length, 9);
+  assert.ok(!w.log().includes('ERRO'));
+
+  // Importacao diferente do esperado ou memoria recusada: nada e trocado, fica o aviso.
+  for (const options of [{otherExitStub: true}, {protect: false}]) {
+    const other = world(options);
+    assert.match(other.log(), /processos: ERRO/);
+    assert.match(other.log(), /ATENCAO - protecao de saida nao instalada/);
+    assert.ok(other.at(0x3fd2ac0).readPointer().equals(other.at(0x220c508)));
+    assert.ok(other.at(0x3fd27d0).readPointer().equals(other.at(0x220c2b0)));
+    assert.match(other.log(), /midi: pronto/);                     // o restante segue
+  }
 }
 
 // Outro executavel ou outro modulo: o agente nao toca em nada.
@@ -255,8 +340,8 @@ function world(options) {
   w.hooks.get(0x1a58600).onEnter.call(context, [phones]);
   phones.add(0x50).writePointer(mask);
   w.hooks.get(0x1a58600).onLeave.call(context);
-  assert.equal(w.intervals.length, 1);
-  const tick = w.intervals[0].fn, position = () => phones.add(0x48).readFloat();
+  assert.deepEqual(w.intervals.map(item => item.delay), [5000, 120]);
+  const tick = w.intervals[1].fn, position = () => phones.add(0x48).readFloat();
   tick();
   assert.equal(position(), 0);
   phones.add(0x68).writeU8(1);          // MASTER CUE ligado, nenhum canal em CUE

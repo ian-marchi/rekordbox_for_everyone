@@ -88,6 +88,85 @@
   });
   if (!compatible) { logger('nada foi alterado neste rekordbox'); return; }
 
+  // ---- processos: copias do rekordbox criadas por fork() nao podem ficar presas
+  // O rekordbox cria copias de si mesmo com fork() (banco de dados interno, licenca) que
+  // terminam chamando exit(). O Frida Gadget intercepta exit/abort e nao acompanha o fork:
+  // na copia a thread dele nao existe e o exit() esperaria por ela para sempre. Cada copia
+  // presa ocupa um processo, ate o Mac recusar novos ("fork: Resource temporarily
+  // unavailable", relatado em 18/12/2026). Por isso exit e abort chamados pelo rekordbox
+  // passam por um trecho que, quando esta numa copia, encerra direto pelo sistema.
+  const getpid = guard('processos', function () { return new NativeFunction(exported('getpid'), 'int', []); });
+  const ownPid = getpid ? getpid() : -1;
+  const exitsProtected = guard('processos', function () {
+    if (!getpid) throw new Error('getpid indisponivel');
+    const IMPORTS = [
+      {name: 'exit', stub: 0x2209fc8, code: 'ff25f28adc01', slot: 0x3fd2ac0, status: null},
+      {name: 'abort', stub: 0x2209d94, code: 'ff25368adc01', slot: 0x3fd27d0, status: 134},
+    ];
+    for (const item of IMPORTS) {
+      if (bytesHex(base.add(item.stub), 6) !== item.code) throw new Error('importacao de ' + item.name + ' diferente do esperado');
+    }
+    const page = Memory.alloc(Process.pageSize);
+    const entries = IMPORTS.map(function (item, index) {
+      const start = page.add(index * 64);
+      let cursor = start;
+      const put = function (bytes) { for (const byte of bytes) { cursor.writeU8(byte); cursor = cursor.add(1); } };
+      const address = function (pointer) { cursor.writePointer(pointer); cursor = cursor.add(8); };
+      const number = function (value) { cursor.writeS32(value); cursor = cursor.add(4); };
+      put([0x57, 0x48, 0xb8]); address(exported('getpid'));  // push rdi; mov rax, getpid
+      put([0xff, 0xd0, 0x5f, 0x3d]); number(ownPid);         // call rax; pop rdi; cmp eax, pid principal
+      put([0x75, 0x0c, 0x48, 0xb8]); address(exported(item.name));  // jne copia; mov rax, funcao original
+      put([0xff, 0xe0]);                                     // jmp rax (processo principal: tudo como antes)
+      if (item.status !== null) { put([0xbf]); number(item.status); }  // copia: mov edi, codigo
+      put([0xb8, 0x01, 0x00, 0x00, 0x02, 0x0f, 0x05, 0x0f, 0x0b]);  // mov eax, SYS_exit; syscall; ud2
+      return {item: item, start: start};
+    });
+    if (Memory.protect(page, Process.pageSize, 'r-x') === false) throw new Error('memoria do trecho de saida recusada');
+    keep.push(page);
+    for (const entry of entries) base.add(entry.item.slot).writePointer(entry.start);
+    logger('processos: exit e abort protegidos nas copias criadas por fork (pid principal ' + ownPid + ')');
+    return true;
+  });
+  if (!exitsProtected) logger('processos: ATENCAO - protecao de saida nao instalada; a vigilancia abaixo e a unica defesa');
+
+  // Vigilancia: conta os processos que usam este mesmo executavel. Em uso normal ha no
+  // maximo um ou dois alem do principal; se passarem do limite, sao encerrados e anotados.
+  guard('processos', function () {
+    if (!getpid) return;
+    const listAll = new NativeFunction(exported('proc_listallpids'), 'int', ['pointer', 'int']);
+    const pidPath = new NativeFunction(exported('proc_pidpath'), 'int', ['int', 'pointer', 'uint32']);
+    const kill = new NativeFunction(exported('kill'), 'int', ['int', 'int']);
+    const CAPACITY = 8192, LIMIT = 8;
+    const pids = Memory.alloc(CAPACITY * 4), text = Memory.alloc(4096);
+    keep.push(pids, text);
+    function pathOf(pid) { return pidPath(pid, text, 4096) > 0 ? text.readUtf8String() : null; }
+    const ownPath = pathOf(ownPid);
+    if (!ownPath) throw new Error('caminho do executavel indisponivel');
+    let last = -1, stopped = 0;
+    function scan() {
+      if (getpid() !== ownPid) return;  // numa copia criada por fork nada disto vale
+      const total = Math.min(listAll(pids, CAPACITY * 4), CAPACITY);
+      const copies = [];
+      for (let i = 0; i < total; i++) {
+        const pid = pids.add(i * 4).readS32();
+        if (pid > 0 && pid !== ownPid && pathOf(pid) === ownPath) copies.push(pid);
+      }
+      if (copies.length !== last) {
+        last = copies.length;
+        logger('processos: ' + total + ' no Mac; copias deste rekordbox alem da principal: ' + copies.length +
+               (copies.length ? ' (pids ' + copies.slice(0, 12).join(', ') + ')' : ''));
+      }
+      if (copies.length > LIMIT) {
+        for (const pid of copies) kill(pid, 9);
+        stopped += copies.length;
+        last = -1;
+        logger('processos: PROTECAO - ' + copies.length + ' copias acumuladas foram encerradas (total ' + stopped + ')');
+      }
+    }
+    scan();
+    setInterval(function () { guard('processos', scan); }, 5000);
+  });
+
   const FLX4_MAP = base.add(0x40da648);        // vptr de djplay::MidiMapDDJFLX4
   const SCRATCH = base.add(0x40ebb78);         // vptr de DjController::ScratchProcessor
   function fn(offset, result, args) { return new NativeFunction(base.add(offset), result, args); }

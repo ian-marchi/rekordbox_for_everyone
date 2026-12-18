@@ -39,7 +39,7 @@ O script roda o diagnóstico, verifica tudo sem alterar nada e pergunta antes de
 | AUTO LOOP e pads de stems | AUTO LOOP usa o tamanho mostrado no programa; no modo Sampler os pads 1 a 3 são DRUMS, VOCAL e INST |
 | SHIFT + FX 2/3 (BEAT) | Muda o beat dos três efeitos do lado |
 
-**Nada disso foi testado no Mac.** A lógica foi escrita a partir da leitura do executável 6.8.5.0002 e conferida apenas com um rekordbox simulado. Duas funções do Windows **não existem no rekordbox 6.8.5** e por isso não podem ser ligadas: o modo de pads **STEMS** no botão SAMPLER (função `Stems`) e o pad **BASS** (função `ActivePartBass`).
+**Nada disso foi confirmado no Mac.** A lógica foi escrita a partir da leitura do executável 6.8.5.0002 e conferida apenas com um rekordbox simulado; a primeira versão, de 15/12/2026, esgotou os processos do Mac ao abrir (veja a seção sobre `fork` abaixo). Duas funções do Windows **não existem no rekordbox 6.8.5** e por isso não podem ser ligadas: o modo de pads **STEMS** no botão SAMPLER (função `Stems`) e o pad **BASS** (função `ActivePartBass`).
 
 Como funciona, em resumo: o instalador acrescenta ao executável da cópia uma instrução para carregar o **Frida Gadget 16.5.9** (biblioteca oficial do projeto Frida, 19 MB, baixada de `github.com/frida/frida/releases` e conferida por SHA-256 antes de ser usada), que executa o agente `rev1-agent.js` dentro do próprio rekordbox. Para o agente poder alterar instruções em memória, a cópia é assinada localmente **sem o modo "hardened runtime"**; o rekordbox original não é tocado. Se o Gadget for apagado da cópia, ela abre normalmente, só sem essas funções.
 
@@ -48,6 +48,18 @@ A cada abertura o agente grava o que fez em `~/Library/Logs/rekordbox-rev1.log` 
 Para atualizar depois de um `git pull`, execute `instalar-no-mac.command` de novo e aceite trocar a cópia: a anterior vai para o Lixo. Opções do instalador, se precisar: `python3 install.py --integrado --ganho-master 6` muda o ganho (0 a 12 dB; 0 desliga) e `--gadget /caminho/frida-gadget-16.5.9-macos-universal.dylib.xz` usa um arquivo já baixado, sem acessar a internet.
 
 O mapeamento pessoal REV1 é compartilhado entre as cópias. O da cópia integrada tem linhas extras usadas só pelo agente e troca os códigos de segurar SYNC e SHIFT+SYNC; aberto em outra cópia REV1 (sem o agente), segurar SYNC passa a definir o Master e SHIFT+SYNC troca o Tempo Range.
+
+### Se aparecer "fork: Resource temporarily unavailable"
+
+Em 18/12/2026 o proprietário relatou essa mensagem no Terminal ao abrir a primeira versão da cópia integrada. Ela significa que o Mac atingiu o limite de processos. **Reinicie o Mac** para limpar, baixe a pasta do projeto de novo e execute `instalar-no-mac.command`, aceitando **trocar** a cópia integrada pela versão nova.
+
+Causa provável, pela leitura do executável e do Frida Gadget (não confirmada no Mac): o rekordbox cria cópias de si mesmo com `fork()` (banco de dados interno e verificação de licença) que terminam chamando `exit()`; o Gadget intercepta `exit` e não acompanha o `fork`, então cada cópia ficava presa para sempre, ocupando um processo. A versão atual tem três defesas:
+
+* dentro de uma cópia criada por `fork`, o `exit` e o `abort` chamados pelo rekordbox encerram direto pelo sistema, sem passar pelo Gadget;
+* o agente conta a cada 5 segundos os processos que usam o executável da cópia integrada e, se passarem de 8 além do principal, encerra esses processos e anota no registro (`processos: PROTECAO ...`);
+* durante o teste pelo `instalar-no-mac.command`, um vigia (`vigia_processos.py`) acompanha a contagem e encerra o aplicativo se as cópias se acumularem; o resumo vai para o `relatorio-mac.txt`.
+
+O diagnóstico também passa a mostrar o limite de processos do Mac e quantos estão abertos. Enquanto a cópia integrada não for confirmada, a cópia `rekordbox REV1 Completo 6.8.5` continua disponível e não usa o Gadget.
 
 ### Teste da cópia só com o mapeamento
 
@@ -253,4 +265,4 @@ SHA-256 do executável original aceito:
 
 ## Testes de desenvolvimento
 
-Na pasta `macos`, execute `python3 -m unittest -v test_install.py test_macho.py test_diagnostico_jogs.py test_preparar_diagnostico.py test_fx_serato.py`; com Node.js, `node test_rev1_agent_core.js`, `node test_rev1_agent.js`, `node test_fx_profile.js`, `node test_fx_serato_hook.js` e `node test_stems_led.js`. Na pasta `windows`, com Frida instalado, execute `py -3 -m unittest -v test_rev1_fx_cue_launcher.py test_activate_jogs.py`; com Node.js, execute `node test_rev1_fx_cue_state.js`, `node test_rev1_headphone_hook.js`, `node test_rev1_master_boost.js` e `node test_jog34_live_trial.js jog34_live_trial.js`. Esses testes não substituem os testes com o aplicativo e o hardware reais.
+Na pasta `macos`, execute `python3 -m unittest -v test_install.py test_macho.py test_vigia_processos.py test_diagnostico_jogs.py test_preparar_diagnostico.py test_fx_serato.py`; com Node.js, `node test_rev1_agent_core.js`, `node test_rev1_agent.js`, `node test_fx_profile.js`, `node test_fx_serato_hook.js` e `node test_stems_led.js`. Na pasta `windows`, com Frida instalado, execute `py -3 -m unittest -v test_rev1_fx_cue_launcher.py test_activate_jogs.py`; com Node.js, execute `node test_rev1_fx_cue_state.js`, `node test_rev1_headphone_hook.js`, `node test_rev1_master_boost.js` e `node test_jog34_live_trial.js jog34_live_trial.js`. Esses testes não substituem os testes com o aplicativo e o hardware reais.

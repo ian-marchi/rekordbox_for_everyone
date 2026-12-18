@@ -79,6 +79,36 @@ def agent_log(path=None, limit=120):
         print('  ' + line)
 
 
+def process_summary(ps_output, user, limit=8):
+    """(total, do usuario, [(nome, quantidade)] mais numerosos) de uma saida de ps -axo user=,comm=."""
+    total, mine, names = 0, 0, {}
+    for line in ps_output.splitlines():
+        owner, _, path = line.strip().partition(' ')
+        if not owner:
+            continue
+        total += 1
+        mine += owner == user
+        name = Path(path.strip()).name or '?'
+        names[name] = names.get(name, 0) + 1
+    top = sorted(names.items(), key=lambda item: (-item[1], item[0]))[:limit]
+    return total, mine, top
+
+
+def describe_processes():
+    """Quantos processos existem e qual e o limite: o Mac recusa novos quando ele e atingido."""
+    limits = command(['/usr/sbin/sysctl', '-n', 'kern.maxproc', 'kern.maxprocperuid'])
+    values = limits.stdout.split() if limits and limits.returncode == 0 else []
+    print('Limite de processos do Mac (total / por usuario):', ' / '.join(values) or 'indisponivel')
+    listing = command(['/bin/ps', '-axo', 'user=,comm='])
+    if not listing or listing.returncode != 0:
+        print('Processos abertos: indisponivel')
+        return
+    import getpass
+    total, mine, top = process_summary(listing.stdout, getpass.getuser())
+    print(f'Processos abertos agora: {total} (deste usuario: {mine})')
+    print('  mais numerosos:', ', '.join(f'{name} x{count}' for name, count in top))
+
+
 def main():
     if sys.platform != 'darwin':
         raise RuntimeError('Execute no Mac.')
@@ -126,6 +156,7 @@ def main():
     print('Processos do rekordbox abertos agora:', len(running))
     for pid, path in running:
         print(f'  {pid} {path}')
+    describe_processes()
     agent_log()
 
 

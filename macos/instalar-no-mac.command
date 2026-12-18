@@ -25,8 +25,20 @@ if ! command -v python3 >/dev/null 2>&1; then
   finish 1
 fi
 if pgrep -x rekordbox >/dev/null 2>&1; then
-  echo "Ha um rekordbox aberto. Feche-o (menu rekordbox > Quit) e execute este arquivo de novo."
-  finish 1
+  echo "Ha processos do rekordbox abertos:"
+  ps -axo pid=,ppid=,etime=,comm= | awk '/\/rekordbox$/'
+  # Copias da versao integrada que ficaram presas (problema de 18/12/2026) nao tem janela
+  # para fechar; so essas podem ser encerradas daqui.
+  if pgrep -f "$APP/Contents/MacOS/rekordbox" >/dev/null 2>&1 &&
+     confirm "Encerrar a forca os processos da copia integrada?"; then
+    pkill -9 -f "$APP/Contents/MacOS/"
+    sleep 2
+  fi
+  if pgrep -x rekordbox >/dev/null 2>&1; then
+    echo "Ainda ha um rekordbox aberto. Feche-o (menu rekordbox > Quit) ou reinicie o Mac e"
+    echo "execute este arquivo de novo."
+    finish 1
+  fi
 fi
 
 echo
@@ -78,6 +90,11 @@ if confirm "Conecte a REV1. Abrir a copia integrada agora?"; then
   if ! preparar_abertura; then
     finish 1
   fi
+  # O vigia comeca antes de abrir e nao precisa criar processos: se as copias do
+  # rekordbox se acumularem, ele encerra o aplicativo antes de o Mac travar.
+  python3 vigia_processos.py "$APP" &
+  VIGIA=$!
+  sleep 2
   open "$APP"
   echo "codigo de saida do open: $?"
   echo
@@ -88,15 +105,19 @@ if confirm "Conecte a REV1. Abrir a copia integrada agora?"; then
   echo "  - jogs dos decks 3 e 4 (botoes DECK 3 e DECK 4)"
   echo "  - SYNC liga, SHIFT+SYNC desliga; volume do master; AUTO LOOP; pads de stems"
   echo "Se o rekordbox mostrar uma mensagem de erro, copie o texto."
+  echo "Se o rekordbox nao abrir ou travar, pressione Enter aqui do mesmo jeito."
   printf 'Depois de testar, pressione Enter aqui para juntar o registro ao relatorio... '
   read -r _
   echo
-  echo "Processos do rekordbox neste momento:"
-  processos_rekordbox || echo "nenhum"
+  # Daqui ate o fim so comandos internos do bash, que funcionam mesmo sem processos livres.
+  kill "$VIGIA" 2>/dev/null
+  wait "$VIGIA" 2>/dev/null
   echo
   echo "=== 6. Registro do agente REV1 ($LOG)"
   if [ -f "$LOG" ]; then
-    cat "$LOG"
+    while IFS= read -r linha || [ -n "$linha" ]; do
+      printf '%s\n' "$linha"
+    done < "$LOG"
   else
     echo "O arquivo nao existe: o agente nao foi carregado nesta abertura."
   fi
